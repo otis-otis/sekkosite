@@ -131,13 +131,13 @@ body[data-tab="home"] .nav {
 }
 
 body[data-tab="shop"] {
-  background: #ccdeec;
+  background: #a9a8ba;
   color: #111;
 }
 
 .shop {
   display: none;
-  background: #ccdeec;
+  background: #a9a8ba;
 }
 
 .shop.is-on {
