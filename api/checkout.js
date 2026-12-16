@@ -64,7 +64,7 @@ module.exports = async (req, res) => {
             unit_amount: UNIT_PRICE,
             product_data: {
               name: "sektape — physical CD",
-              images: [`${SITE_URL}/cd.png`]
+              images: [`${SITE_URL}/cd-front.png`]
             }
           }
         }
