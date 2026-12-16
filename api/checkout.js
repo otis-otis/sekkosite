@@ -70,7 +70,8 @@ module.exports = async (req, res) => {
         }
       ],
       shipping_options: [
-        shippingOption("Tracked shipping", region.tracked)
+        shippingOption("Tracked shipping", region.tracked),
+        shippingOption("Untracked shipping", region.untracked)
       ],
       shipping_address_collection: { allowed_countries: region.countries },
       metadata: {
