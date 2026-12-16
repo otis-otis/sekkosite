@@ -129,7 +129,7 @@
       copyEl.classList.add("is-thanks");
       thanksEl.hidden = false;
     } else {
-      note("thank you — order received. a confirmation email is on its way.");
+      note("thank you — order received.");
     }
     // Drop the query so a refresh doesn't keep replaying the message.
     history.replaceState({}, "", `${location.pathname}#shop`);
