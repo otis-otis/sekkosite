@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
   <link rel="preload" href="home.webp" as="image">
-  <link rel="stylesheet" href="style.css?v=21">
+  <link rel="stylesheet" href="style.css?v=26">
 </head>
 <body data-tab="home">
 
@@ -36,12 +36,32 @@
       </div>
       <div class="copy">
         <h1>sektape</h1>
-        <p>physical CD</p>
-        <a class="buy" href="https://buy.stripe.com/cNi14m0D450u7Mxdn2dUY03">buy</a>
+        <p>physical CD — $15</p>
+        <div class="order" id="order">
+          <select id="order-qty" aria-label="quantity">
+            <option value="1" selected>1 cd</option>
+            <option value="2">2 cds</option>
+            <option value="3">3 cds</option>
+            <option value="4">4 cds</option>
+            <option value="5">5 cds</option>
+          </select>
+          <p class="region-line" id="region-line">
+            shipping to
+            <button type="button" class="region-label" id="region-label">usa / canada</button>
+            <select id="order-region" aria-label="shipping region" hidden>
+              <option value="eu">eu</option>
+              <option value="uk_ch">uk / switzerland</option>
+              <option value="us_ca" selected>usa / canada</option>
+              <option value="row">rest of world</option>
+            </select>
+          </p>
+          <button class="buy" id="buy" type="button">buy</button>
+          <p class="order-note" id="order-note" hidden></p>
+        </div>
       </div>
     </article>
   </section>
 
-  <script src="main.js"></script>
+  <script src="main.js?v=8"></script>
 </body>
 </html>

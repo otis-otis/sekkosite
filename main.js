@@ -98,3 +98,102 @@
   fromHash();
 })();
 
+// --- shop / checkout ---------------------------------------------------------
+(() => {
+  const API_BASE = "https://sekkosite.vercel.app";
+
+  const qtyEl = document.getElementById("order-qty");
+  const regionEl = document.getElementById("order-region");
+  const regionLabel = document.getElementById("region-label");
+  const buyEl = document.getElementById("buy");
+  const noteEl = document.getElementById("order-note");
+  if (!qtyEl || !regionEl || !buyEl) return;
+
+  let region = "us_ca"; // default US until IP detection returns
+
+  const note = (text) => {
+    noteEl.textContent = text || "";
+    noteEl.hidden = !text;
+  };
+
+  const setRegion = (key, label) => {
+    region = key;
+    regionEl.value = key;
+    if (regionLabel) regionLabel.textContent = label || key;
+  };
+
+  if (new URLSearchParams(location.search).has("success")) {
+    note("thank you — order received. a confirmation email is on its way.");
+  }
+
+  const soldOut = () => {
+    buyEl.disabled = true;
+    qtyEl.disabled = true;
+    regionEl.disabled = true;
+    if (regionLabel) regionLabel.disabled = true;
+    note("sold out");
+  };
+
+  fetch(`${API_BASE}/api/stock`)
+    .then((r) => r.json())
+    .then((d) => {
+      if (d.remaining === 0) soldOut();
+      else if (typeof d.remaining === "number" && d.remaining > 0 && d.remaining <= 10) {
+        note(`${d.remaining} left`);
+      }
+      if (d.region) setRegion(d.region, (d.label || d.region).toLowerCase());
+    })
+    .catch(() => {});
+
+  // Click the underlined region → swap it for the select in the same spot.
+  if (regionLabel) {
+    regionLabel.addEventListener("click", () => {
+      regionLabel.hidden = true;
+      regionEl.hidden = false;
+      regionEl.focus();
+      if (typeof regionEl.showPicker === "function") {
+        try { regionEl.showPicker(); } catch (_) {}
+      }
+    });
+  }
+
+  const closeRegionPicker = () => {
+    const opt = regionEl.selectedOptions[0];
+    setRegion(regionEl.value, opt ? opt.textContent : regionEl.value);
+    regionEl.hidden = true;
+    if (regionLabel) regionLabel.hidden = false;
+  };
+
+  regionEl.addEventListener("change", closeRegionPicker);
+  regionEl.addEventListener("blur", closeRegionPicker);
+
+  buyEl.addEventListener("click", async () => {
+    buyEl.disabled = true;
+    buyEl.textContent = "loading…";
+    try {
+      const payload = { quantity: parseInt(qtyEl.value, 10) };
+      if (region) payload.region = region;
+      const res = await fetch(`${API_BASE}/api/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        location.href = data.url;
+        return;
+      }
+      if (res.status === 409 && data.remaining === 0) {
+        soldOut();
+        buyEl.textContent = "buy";
+        return;
+      }
+      note(data.error || "something went wrong — try again.");
+    } catch {
+      note("something went wrong — try again.");
+    }
+    buyEl.disabled = false;
+    buyEl.textContent = "buy";
+  });
+})();
+

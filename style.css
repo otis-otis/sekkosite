@@ -200,8 +200,91 @@ body[data-tab="shop"] {
   opacity: 0.65;
 }
 
+.order {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.7em;
+}
+
+.order select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(17, 17, 17, 0.4);
+  border-radius: 0;
+  padding: 0.15em 0.2em;
+  font-family: var(--sans);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.order select:hover {
+  opacity: 0.55;
+}
+
+.region-line {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  opacity: 0.55;
+}
+
+.region-label {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+}
+
+.region-label:hover {
+  opacity: 0.55;
+}
+
+.region-line select {
+  vertical-align: baseline;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid rgba(17, 17, 17, 0.4);
+}
+
+.region-line select[hidden] {
+  display: none;
+}
+
+.region-line .region-label[hidden] {
+  display: none;
+}
+
+.order-note {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+
 .buy {
   display: inline-block;
+  background: none;
+  border: none;
+  padding: 0;
+  margin-top: 0.4em;
+  font-family: var(--sans);
+  color: inherit;
+  cursor: pointer;
   font-size: 15px;
   letter-spacing: 0.06em;
   text-decoration: underline;
@@ -211,6 +294,12 @@ body[data-tab="shop"] {
 
 .buy:hover {
   opacity: 0.55;
+}
+
+.buy:disabled {
+  opacity: 0.35;
+  cursor: default;
+  text-decoration: none;
 }
 
 @media (max-width: 640px) {
