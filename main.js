@@ -137,11 +137,11 @@
   fetch(`${API_BASE}/api/stock`)
     .then((r) => r.json())
     .then((d) => {
+      if (d.region) setRegion(d.region, (d.label || d.region).toLowerCase());
       if (d.remaining === 0) soldOut();
       else if (typeof d.remaining === "number" && d.remaining > 0 && d.remaining <= 10) {
         note(`${d.remaining} left`);
       }
-      if (d.region) setRegion(d.region, (d.label || d.region).toLowerCase());
     })
     .catch(() => {});
 

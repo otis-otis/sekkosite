@@ -1,25 +1,24 @@
 // Shared config + helpers for the Stripe checkout functions.
-// Zero dependencies: talks to the Stripe API with fetch + form encoding.
+// Zero npm deps: Stripe + Upstash Redis via fetch.
 
 const STRIPE_API = "https://api.stripe.com/v1";
 const SITE_URL = "https://www.prosekko.com";
 
 const TOTAL_STOCK = 50;
-// If any CDs were already sold via the old Payment Link (outside this system),
-// set SOLD_OFFSET in Vercel env vars to that number.
+// CDs already sold via the old Payment Link (outside this counter).
 const SOLD_OFFSET = parseInt(process.env.SOLD_OFFSET || "0", 10);
 
 const UNIT_PRICE = 1500; // $15.00 per CD, in cents
 const CURRENCY = "usd";
 const MAX_PER_ORDER = 10;
 
+const CLAIMED_KEY = "sektape:claimed";
+
 const EU = [
   "AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE",
   "IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE"
 ];
 
-// Rest of world: everything Stripe ships to, minus EU / GB / CH / US / CA,
-// so customers must pick the region that matches their address.
 const ROW = [
   "AD","AE","AF","AG","AI","AL","AM","AO","AR","AU","AW","AX","AZ","BA",
   "BB","BD","BF","BH","BI","BJ","BL","BM","BN","BO","BQ","BR","BS","BT",
@@ -38,15 +37,13 @@ const ROW = [
 ];
 
 // Amounts in USD cents (converted from EUR at ~1.076, rounded to $0.50).
-// "extra" is the added shipping per CD beyond the first.
 const REGIONS = {
-  eu:    { label: "EU",             untracked: 650,  tracked: 850,  extra: 100, countries: EU },
+  eu:    { label: "EU",               untracked: 650,  tracked: 850,  extra: 100, countries: EU },
   uk_ch: { label: "UK / Switzerland", untracked: 750,  tracked: 950,  extra: 100, countries: ["GB", "CH"] },
-  us_ca: { label: "USA / Canada",   untracked: 1100, tracked: 1400, extra: 250, countries: ["US", "CA"] },
-  row:   { label: "Rest of world",  untracked: 1200, tracked: 1500, extra: 250, countries: ROW }
+  us_ca: { label: "USA / Canada",     untracked: 1100, tracked: 1400, extra: 250, countries: ["US", "CA"] },
+  row:   { label: "somewhere else",   untracked: 1200, tracked: 1500, extra: 250, countries: ROW }
 };
 
-// Maps a 2-letter country code (from the visitor's IP) to a region key.
 function regionFromCountry(country) {
   if (!country) return null;
   const c = country.toUpperCase();
@@ -102,28 +99,66 @@ async function stripeGet(path, query) {
   return stripe("GET", `${path}${qs}`);
 }
 
-// --- Inventory --------------------------------------------------------------
+// --- Upstash Redis (atomic stock counter) -----------------------------------
 
-// Counts units sold by summing metadata.cd_qty over completed, paid
-// Checkout Sessions. At a 50-unit scale this stays fast forever.
-async function unitsSold() {
-  let sold = SOLD_OFFSET;
-  let startingAfter = null;
-  for (let page = 0; page < 20; page++) {
-    const query = { status: "complete", limit: 100 };
-    if (startingAfter) query.starting_after = startingAfter;
-    const res = await stripeGet("/checkout/sessions", query);
-    for (const session of res.data) {
-      const paid =
-        session.payment_status === "paid" ||
-        session.payment_status === "no_payment_required";
-      const qty = parseInt((session.metadata && session.metadata.cd_qty) || "0", 10);
-      if (paid && qty > 0) sold += qty;
-    }
-    if (!res.has_more || res.data.length === 0) break;
-    startingAfter = res.data[res.data.length - 1].id;
+function kvConfig() {
+  const url =
+    process.env.KV_REST_API_URL ||
+    process.env.UPSTASH_REDIS_REST_URL;
+  const token =
+    process.env.KV_REST_API_TOKEN ||
+    process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) {
+    throw new Error("Upstash Redis is not configured (KV_REST_API_URL / TOKEN)");
   }
-  return sold;
+  return { url, token };
+}
+
+async function kvCommand(args) {
+  const { url, token } = kvConfig();
+  const res = await fetch(`${url}/${args.map(encodeURIComponent).join("/")}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data.result;
+}
+
+async function claimedCount() {
+  const raw = await kvCommand(["GET", CLAIMED_KEY]);
+  if (raw === null || raw === undefined) {
+    // First run: seed with any pre-system sales so the counter starts correct.
+    await kvCommand(["SET", CLAIMED_KEY, String(SOLD_OFFSET), "NX"]);
+    const again = await kvCommand(["GET", CLAIMED_KEY]);
+    return parseInt(again || "0", 10);
+  }
+  return parseInt(raw, 10) || 0;
+}
+
+async function remainingStock() {
+  return Math.max(0, TOTAL_STOCK - (await claimedCount()));
+}
+
+// Atomically reserve `qty` units. Returns { ok, remaining }.
+// Concurrent callers cannot both take the last copy.
+async function reserveStock(qty) {
+  await claimedCount(); // seed SOLD_OFFSET on first use
+  const next = parseInt(await kvCommand(["INCRBY", CLAIMED_KEY, String(qty)]), 10);
+  if (next > TOTAL_STOCK) {
+    await kvCommand(["INCRBY", CLAIMED_KEY, String(-qty)]);
+    const claimed = Math.min(next - qty, TOTAL_STOCK);
+    return { ok: false, remaining: Math.max(0, TOTAL_STOCK - claimed) };
+  }
+  return { ok: true, remaining: TOTAL_STOCK - next };
+}
+
+async function releaseStock(qty) {
+  if (!qty || qty < 1) return;
+  // Floor at SOLD_OFFSET so we never undo pre-system sales.
+  const next = parseInt(await kvCommand(["INCRBY", CLAIMED_KEY, String(-qty)]), 10);
+  if (next < SOLD_OFFSET) {
+    await kvCommand(["SET", CLAIMED_KEY, String(SOLD_OFFSET)]);
+  }
 }
 
 // --- HTTP helpers -----------------------------------------------------------
@@ -159,6 +194,8 @@ module.exports = {
   regionFromCountry,
   stripe,
   stripeGet,
-  unitsSold,
+  remainingStock,
+  reserveStock,
+  releaseStock,
   cors
 };

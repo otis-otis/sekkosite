@@ -1,16 +1,16 @@
-// POST /api/checkout  { region: "eu" | "uk_ch" | "us_ca" | "row", quantity: 1-10 }
-// Creates a Stripe Checkout Session with region-correct shipping and returns { url }.
+// POST /api/checkout  { region?, quantity }
+// Atomically reserves stock, then creates a Stripe Checkout Session.
 
 const {
   SITE_URL,
-  TOTAL_STOCK,
   UNIT_PRICE,
   CURRENCY,
   MAX_PER_ORDER,
   REGIONS,
   regionFromCountry,
   stripe,
-  unitsSold,
+  reserveStock,
+  releaseStock,
   cors
 } = require("./_lib.js");
 
@@ -20,9 +20,10 @@ module.exports = async (req, res) => {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
+  let reservedQty = 0;
+
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
-    // Prefer an explicit region (buyer override); otherwise use the IP country.
     const regionKey =
       (body.region && REGIONS[body.region] && body.region) ||
       regionFromCountry(req.headers["x-vercel-ip-country"]) ||
@@ -34,18 +35,17 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: "Invalid quantity" });
     }
 
-    // Enforce the 50-unit cap before creating the session.
-    const sold = await unitsSold();
-    const remaining = TOTAL_STOCK - sold;
-    if (remaining <= 0) {
-      return res.status(409).json({ error: "Sold out", remaining: 0 });
+    // Atomic reserve — two buyers cannot both take the last copy.
+    const reserved = await reserveStock(quantity);
+    if (!reserved.ok) {
+      return res.status(409).json({
+        error: reserved.remaining === 0 ? "Sold out" : `Only ${reserved.remaining} left`,
+        remaining: reserved.remaining
+      });
     }
-    if (quantity > remaining) {
-      return res.status(409).json({ error: `Only ${remaining} left`, remaining });
-    }
+    reservedQty = quantity;
 
     const extraShipping = (quantity - 1) * region.extra;
-
     const shippingOption = (name, base) => ({
       shipping_rate_data: {
         display_name: name,
@@ -69,22 +69,27 @@ module.exports = async (req, res) => {
           }
         }
       ],
-      // Tracked first so it's the default.
       shipping_options: [
-        shippingOption("Tracked shipping", region.tracked),
-        shippingOption("Untracked shipping", region.untracked)
+        shippingOption("Tracked shipping", region.tracked)
       ],
       shipping_address_collection: { allowed_countries: region.countries },
-      metadata: { cd_qty: String(quantity) },
-      // Abandoned checkouts release their stock after 30 minutes.
+      metadata: {
+        product: "sektape",
+        cd_qty: String(quantity),
+        stock_reserved: "1"
+      },
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
       success_url: `${SITE_URL}/?success=1#shop`,
       cancel_url: `${SITE_URL}/#shop`
     });
 
+    reservedQty = 0; // session owns the reservation now; webhook releases on expire
     return res.status(200).json({ url: session.url });
   } catch (err) {
     console.error(err);
+    if (reservedQty > 0) {
+      try { await releaseStock(reservedQty); } catch (e) { console.error(e); }
+    }
     return res.status(err.status || 500).json({ error: err.message || "Server error" });
   }
 };
