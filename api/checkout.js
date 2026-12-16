@@ -87,7 +87,8 @@ module.exports = async (req, res) => {
           stock_reserved: "1"
         }
       },
-      expires_at: Math.floor(Date.now() / 1000) + 5 * 60,
+      // Stripe requires at least 30 minutes.
+      expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
       success_url: `${SITE_URL}/?success=1#shop`,
       cancel_url: `${SITE_URL}/#shop`
     });
