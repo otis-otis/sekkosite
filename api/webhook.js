@@ -1,11 +1,10 @@
 // POST /api/webhook — Stripe events.
-// Releases reserved stock when a checkout is abandoned or fails.
-// Paid checkouts keep their reservation (that's the sale).
+// On checkout complete: claim stock, then capture — or cancel if sold out.
+// On refund: put stock back.
 
 const crypto = require("crypto");
-const { releaseStock } = require("./_lib.js");
+const { stripe, reserveStock, releaseStock } = require("./_lib.js");
 
-// Need the raw body for signature verification.
 module.exports.config = { api: { bodyParser: false } };
 
 function readRawBody(req) {
@@ -49,21 +48,14 @@ function verifySignature(rawBody, header, secret) {
   });
 }
 
-async function setReleasedFlag(sessionId) {
+async function redisFlag(key, nx) {
   const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) throw new Error("Redis not configured");
-  // SET key 1 EX 30days NX — returns "OK" only the first time
-  const path = [
-    "SET",
-    `sektape:released:${sessionId}`,
-    "1",
-    "EX",
-    "2592000",
-    "NX"
-  ]
-    .map(encodeURIComponent)
-    .join("/");
+  const args = nx
+    ? ["SET", key, "1", "EX", "2592000", "NX"]
+    : ["SET", key, "1", "EX", "2592000"];
+  const path = args.map(encodeURIComponent).join("/");
   const res = await fetch(`${url}/${path}`, {
     headers: { Authorization: `Bearer ${token}` }
   });
@@ -71,12 +63,56 @@ async function setReleasedFlag(sessionId) {
   return data.result === "OK";
 }
 
-async function releaseOnce(session) {
-  const meta = (session && session.metadata) || {};
-  if (meta.product !== "sektape" || meta.stock_reserved !== "1") return;
+async function handleCompleted(session) {
+  const meta = session.metadata || {};
+  if (meta.product !== "sektape") return;
+
   const qty = parseInt(meta.cd_qty || "0", 10);
   if (qty < 1) return;
-  if (!(await setReleasedFlag(session.id))) return; // already released
+
+  // Idempotent — Stripe may retry webhooks.
+  if (!(await redisFlag(`sektape:processed:${session.id}`, true))) return;
+
+  const piId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent && session.payment_intent.id;
+
+  if (!piId) return;
+
+  const claim = await reserveStock(qty);
+  if (!claim.ok) {
+    // Sold out between checkout open and pay — void the authorization.
+    await stripe("POST", `/payment_intents/${piId}/cancel`);
+    await redisFlag(`sektape:denied:${session.id}`, false);
+    return;
+  }
+
+  try {
+    await stripe("POST", `/payment_intents/${piId}/capture`);
+    await redisFlag(`sektape:sold:${session.id}`, false);
+  } catch (err) {
+    // Capture failed — put stock back and cancel if still open.
+    await releaseStock(qty);
+    try {
+      await stripe("POST", `/payment_intents/${piId}/cancel`);
+    } catch (_) {}
+    throw err;
+  }
+}
+
+async function handleRefund(charge) {
+  const meta = charge.metadata || {};
+  if (meta.product !== "sektape") return;
+  const fully =
+    charge.amount != null && (charge.amount_refunded || 0) >= charge.amount;
+  if (!fully) return;
+
+  const qty = parseInt(meta.cd_qty || "0", 10);
+  if (qty < 1) return;
+
+  const id = charge.payment_intent || charge.id;
+  if (!(await redisFlag(`sektape:released:${id}`, true))) return;
   await releaseStock(qty);
 }
 
@@ -96,13 +132,14 @@ module.exports = async (req, res) => {
     }
 
     const event = JSON.parse(rawBody);
-    const session = event.data && event.data.object;
+    const obj = event.data && event.data.object;
 
-    if (
-      event.type === "checkout.session.expired" ||
-      event.type === "checkout.session.async_payment_failed"
-    ) {
-      await releaseOnce(session);
+    if (event.type === "checkout.session.completed") {
+      await handleCompleted(obj);
+    }
+
+    if (event.type === "charge.refunded") {
+      await handleRefund(obj);
     }
 
     return res.status(200).json({ received: true });

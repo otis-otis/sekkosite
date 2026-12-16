@@ -1,5 +1,6 @@
 // POST /api/checkout  { region?, quantity }
-// Atomically reserves stock, then creates a Stripe Checkout Session.
+// Opens Stripe Checkout without holding stock. Stock is claimed only when
+// payment authorizes (see webhook) — if none left, the charge is canceled.
 
 const {
   SITE_URL,
@@ -9,8 +10,7 @@ const {
   REGIONS,
   regionFromCountry,
   stripe,
-  reserveStock,
-  releaseStock,
+  remainingStock,
   cors
 } = require("./_lib.js");
 
@@ -19,8 +19,6 @@ module.exports = async (req, res) => {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
-
-  let reservedQty = 0;
 
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
@@ -35,15 +33,22 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: "Invalid quantity" });
     }
 
-    // Atomic reserve — two buyers cannot both take the last copy.
-    const reserved = await reserveStock(quantity);
-    if (!reserved.ok) {
+    // Soft check only — final enforcement is at capture time in the webhook.
+    let remaining = null;
+    try {
+      remaining = await remainingStock();
+    } catch (err) {
+      console.error(err);
+    }
+    if (remaining === 0) {
+      return res.status(409).json({ error: "Sold out", remaining: 0 });
+    }
+    if (typeof remaining === "number" && quantity > remaining) {
       return res.status(409).json({
-        error: reserved.remaining === 0 ? "Sold out" : `Only ${reserved.remaining} left`,
-        remaining: reserved.remaining
+        error: `Only ${remaining} left`,
+        remaining
       });
     }
-    reservedQty = quantity;
 
     const extraShipping = (quantity - 1) * region.extra;
     const shippingOption = (name, base) => ({
@@ -76,30 +81,24 @@ module.exports = async (req, res) => {
       shipping_address_collection: { allowed_countries: region.countries },
       metadata: {
         product: "sektape",
-        cd_qty: String(quantity),
-        stock_reserved: "1"
+        cd_qty: String(quantity)
       },
-      // So refunds can release stock without looking up the session.
       payment_intent_data: {
+        // Authorize now, capture only if stock is still available (webhook).
+        capture_method: "manual",
         metadata: {
           product: "sektape",
-          cd_qty: String(quantity),
-          stock_reserved: "1"
+          cd_qty: String(quantity)
         }
       },
-      // Stripe requires at least 30 minutes.
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
       success_url: `${SITE_URL}/?success=1#shop`,
       cancel_url: `${SITE_URL}/#shop`
     });
 
-    reservedQty = 0; // session owns the reservation now; webhook releases on expire
     return res.status(200).json({ url: session.url });
   } catch (err) {
     console.error(err);
-    if (reservedQty > 0) {
-      try { await releaseStock(reservedQty); } catch (e) { console.error(e); }
-    }
     return res.status(err.status || 500).json({ error: err.message || "Server error" });
   }
 };
