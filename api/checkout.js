@@ -79,7 +79,15 @@ module.exports = async (req, res) => {
         cd_qty: String(quantity),
         stock_reserved: "1"
       },
-      expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+      // So refunds can release stock without looking up the session.
+      payment_intent_data: {
+        metadata: {
+          product: "sektape",
+          cd_qty: String(quantity),
+          stock_reserved: "1"
+        }
+      },
+      expires_at: Math.floor(Date.now() / 1000) + 5 * 60,
       success_url: `${SITE_URL}/?success=1#shop`,
       cancel_url: `${SITE_URL}/#shop`
     });
