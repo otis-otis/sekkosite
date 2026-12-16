@@ -122,8 +122,17 @@
     if (regionLabel) regionLabel.textContent = label || key;
   };
 
+  const thanksEl = document.getElementById("thanks");
+  const copyEl = document.querySelector(".product .copy");
   if (new URLSearchParams(location.search).has("success")) {
-    note("thank you — order received. a confirmation email is on its way.");
+    if (thanksEl && copyEl) {
+      copyEl.classList.add("is-thanks");
+      thanksEl.hidden = false;
+    } else {
+      note("thank you — order received. a confirmation email is on its way.");
+    }
+    // Drop the query so a refresh doesn't keep replaying the message.
+    history.replaceState({}, "", `${location.pathname}#shop`);
   }
 
   const soldOut = () => {

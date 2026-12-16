@@ -271,9 +271,32 @@ body[data-tab="shop"] {
 
 .order-note {
   margin: 0;
+  max-width: min(16rem, 80vw);
   font-size: 12px;
   letter-spacing: 0.04em;
+  line-height: 1.45;
+  white-space: normal;
+  text-wrap: balance;
   opacity: 0.75;
+}
+
+.thanks {
+  margin: 0.4em 0 0;
+  max-width: min(16rem, 80vw);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  white-space: normal;
+  text-wrap: balance;
+  opacity: 0.75;
+}
+
+.copy.is-thanks {
+  white-space: normal;
+}
+
+.copy.is-thanks .order {
+  display: none;
 }
 
 .buy {
